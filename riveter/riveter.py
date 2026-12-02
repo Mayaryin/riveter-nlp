@@ -68,6 +68,8 @@ class Riveter:
         self.id_persona_count_dict = None
         self.id_nsubj_verb_count_dict = None
         self.id_dobj_verb_count_dict = None
+        self.id_nsubjpass_verb_count_dict = None
+        self.id_agent_verb_count_dict = None
         self.id_persona_scored_verb_dict = None # the number of scored verbs for each document and persona
         self.entity_match_count_dict = defaultdict(default_dict_int)
         self.persona_count_dict = defaultdict(int)
@@ -196,6 +198,8 @@ class Riveter:
             self.id_persona_count_dict = None
             self.id_nsubj_verb_count_dict = None
             self.id_dobj_verb_count_dict = None
+            self.id_nsubjpass_verb_count_dict = None
+            self.id_agent_verb_count_dict = None
             self.id_persona_scored_verb_dict = None # the number of scored verbs for each document and persona
             self.entity_match_count_dict = defaultdict(default_dict_int)
             self.persona_count_dict = defaultdict(int)
@@ -211,6 +215,8 @@ class Riveter:
             self.id_persona_count_dict, \
             self.id_nsubj_verb_count_dict, \
             self.id_dobj_verb_count_dict, \
+            self.id_nsubjpass_verb_count_dict, \
+            self.id_agent_verb_count_dict, \
             self.id_persona_scored_verb_dict = self.__score_dataset(self.texts, self.text_ids, num_bootstraps, persona_patterns_dict)
 
 
@@ -385,7 +391,27 @@ class Riveter:
         if matched_only:
             counts = {pair: cnt for pair,cnt in counts.items() if pair[1] in self.verb_score_dict}
         return counts
-    
+
+
+    def count_nsubjpass_for_doc(self, doc_id, matched_only=False):
+        """Returns the set of persona-verb pairs (where persona is the passive subject of the verb, scored as theme)
+        matched_only: only returns the verbs that are in the lexicon
+        """
+        counts = dict(self.id_nsubjpass_verb_count_dict[doc_id])
+        if matched_only:
+            counts = {pair: cnt for pair,cnt in counts.items() if pair[1] in self.verb_score_dict}
+        return counts
+
+
+    def count_agent_for_doc(self, doc_id, matched_only=False):
+        """Returns the set of persona-verb pairs (where persona is the "by" agent of a passive verb, scored as agent)
+        matched_only: only returns the verbs that are in the lexicon
+        """
+        counts = dict(self.id_agent_verb_count_dict[doc_id])
+        if matched_only:
+            counts = {pair: cnt for pair,cnt in counts.items() if pair[1] in self.verb_score_dict}
+        return counts
+
 
     def get_documents_for_verb(self, target_verb):
 
@@ -400,6 +426,11 @@ class Riveter:
             for (_nsubj, _verb), _count in _nsubj_verb_count_dict.items():
                 if _verb.lower() == target_verb.lower():
                     target_ids.append(_id)
+        for _id_verb_count_dict in (self.id_nsubjpass_verb_count_dict, self.id_agent_verb_count_dict):
+            for _id, _verb_count_dict in _id_verb_count_dict.items():
+                for (_persona, _verb), _count in _verb_count_dict.items():
+                    if _verb.lower() == target_verb.lower():
+                        target_ids.append(_id)
         target_ids = list(set(target_ids))
 
         return target_ids, [_text for _id, _text in id_text_dict.items() if _id in target_ids]
@@ -493,6 +524,8 @@ class Riveter:
 
         nsubj_verb_count_dict = defaultdict(int)
         dobj_verb_count_dict = defaultdict(int)
+        nsubjpass_verb_count_dict = defaultdict(int)
+        agent_verb_count_dict = defaultdict(int)
 
         if text.strip():
 
@@ -519,6 +552,16 @@ class Riveter:
                         elif _span.root.dep_ == 'dobj':
                             _verb = _span.root.head.lemma_.lower()
                             dobj_verb_count_dict[(_text, _verb)] += 1
+
+                        # Passive subject ("He was elected"): theme of the verb
+                        elif _span.root.dep_ == 'nsubjpass':
+                            _verb = _span.root.head.lemma_.lower()
+                            nsubjpass_verb_count_dict[(_text, _verb)] += 1
+
+                        # Passive "by" agent ("elected by the voters"): pobj -> by (agent) -> verb
+                        elif _span.root.dep_ == 'pobj' and _span.root.head.dep_ == 'agent':
+                            _verb = _span.root.head.head.lemma_.lower()
+                            agent_verb_count_dict[(_text, _verb)] += 1
 
             # Check for single noun phrases that do not appear in coreference clusters
             for _noun_chunk in doc.noun_chunks:
@@ -547,8 +590,16 @@ class Riveter:
                             _verb = _noun_chunk.root.head.lemma_.lower()
                             dobj_verb_count_dict[(_text, _verb)] += 1
 
+                        elif _noun_chunk.root.dep_ == 'nsubjpass':
+                            _verb = _noun_chunk.root.head.lemma_.lower()
+                            nsubjpass_verb_count_dict[(_text, _verb)] += 1
 
-        return nsubj_verb_count_dict, dobj_verb_count_dict
+                        elif _noun_chunk.root.dep_ == 'pobj' and _noun_chunk.root.head.dep_ == 'agent':
+                            _verb = _noun_chunk.root.head.head.lemma_.lower()
+                            agent_verb_count_dict[(_text, _verb)] += 1
+
+
+        return nsubj_verb_count_dict, dobj_verb_count_dict, nsubjpass_verb_count_dict, agent_verb_count_dict
 
 
     def __parse_and_extract(self, text, persona_patterns_dict):
@@ -589,12 +640,19 @@ class Riveter:
                                 _verb = _noun_chunk.root.head.lemma_.lower()
                                 dobj_verb_count_dict[(_dobj, _verb)] += 1
 
-        return nsubj_verb_count_dict, dobj_verb_count_dict
+        # TODO: passive voice (nsubjpass and "by" agents) is not counted in this branch yet,
+        # only in __parse_and_extract_coref. These are returned empty so both branches return the same structure.
+        nsubjpass_verb_count_dict = defaultdict(int)
+        agent_verb_count_dict = defaultdict(int)
+
+        return nsubj_verb_count_dict, dobj_verb_count_dict, nsubjpass_verb_count_dict, agent_verb_count_dict
 
 
     def __score_document(self,
                          nsubj_verb_count_dict,
-                         dobj_verb_count_dict):
+                         dobj_verb_count_dict,
+                         nsubjpass_verb_count_dict,
+                         agent_verb_count_dict):
 
         persona_score_dict = defaultdict(float)
         persona_scored_verbs_dict = defaultdict(int)
@@ -621,6 +679,20 @@ class Riveter:
                 elif _theme_score > 0:
                     self.persona_polarity_verb_count_dict[_persona]['positive'][_verb + '_dobj'] += 1
 
+        # Passive subjects are scored as theme, "by" agents as agent
+        for _verb_count_dict, _role, _suffix in ((nsubjpass_verb_count_dict, 'theme', '_nsubjpass'),
+                                                 (agent_verb_count_dict, 'agent', '_agent')):
+            for (_persona, _verb), _count in _verb_count_dict.items():
+                if _verb in self.verb_score_dict:
+                    persona_scored_verbs_dict[_persona] += 1
+                    _score = self.verb_score_dict[_verb][_role]
+                    persona_score_dict[_persona] += (_count*_score)
+                    self.persona_match_count_dict[_persona] += 1
+                    if _score < 0:
+                        self.persona_polarity_verb_count_dict[_persona]['negative'][_verb + _suffix] += 1
+                    elif _score > 0:
+                        self.persona_polarity_verb_count_dict[_persona]['positive'][_verb + _suffix] += 1
+
         return persona_score_dict, persona_scored_verbs_dict
     
 
@@ -641,6 +713,8 @@ class Riveter:
 
         id_nsubj_verb_count_dict = {}
         id_dobj_verb_count_dict = {}
+        id_nsubjpass_verb_count_dict = {}
+        id_agent_verb_count_dict = {}
         id_persona_score_dict = {}
         id_persona_count_dict = {}
         id_persona_scored_verb_dict = {}
@@ -648,17 +722,20 @@ class Riveter:
         for _text, _id in tqdm(zip(texts, text_ids), total=len(texts)):
 
             if not persona_patterns_dict:
-                _nsubj_verb_count_dict, _dobj_verb_count_dict = self.__parse_and_extract_coref(_text)
+                _verb_count_dicts = self.__parse_and_extract_coref(_text)
             else:
-                _nsubj_verb_count_dict, _dobj_verb_count_dict = self.__parse_and_extract(_text, persona_patterns_dict)
+                _verb_count_dicts = self.__parse_and_extract(_text, persona_patterns_dict)
+            _nsubj_verb_count_dict, _dobj_verb_count_dict, _nsubjpass_verb_count_dict, _agent_verb_count_dict = _verb_count_dicts
 
-            _persona_score_dict, _persona_scored_verb_dict = self.__score_document(_nsubj_verb_count_dict, _dobj_verb_count_dict)
-            _persona_count_dict = self.__get_persona_counts_per_document(_nsubj_verb_count_dict, _dobj_verb_count_dict)
+            _persona_score_dict, _persona_scored_verb_dict = self.__score_document(*_verb_count_dicts)
+            _persona_count_dict = self.__get_persona_counts_per_document(*_verb_count_dicts)
 
             id_persona_score_dict[_id] = _persona_score_dict
             id_persona_count_dict[_id] = _persona_count_dict
             id_nsubj_verb_count_dict[_id] = _nsubj_verb_count_dict
             id_dobj_verb_count_dict[_id] = _dobj_verb_count_dict
+            id_nsubjpass_verb_count_dict[_id] = _nsubjpass_verb_count_dict
+            id_agent_verb_count_dict[_id] = _agent_verb_count_dict
             id_persona_scored_verb_dict[_id] = _persona_scored_verb_dict
 
         persona_score_dict = None
@@ -697,19 +774,20 @@ class Riveter:
 
         print(str(datetime.now())[:-7] + ' Complete!')
 
-        return persona_score_dict, persona_sd_dict, id_persona_score_dict, id_persona_count_dict, id_nsubj_verb_count_dict, id_dobj_verb_count_dict, id_persona_scored_verb_dict
+        return persona_score_dict, persona_sd_dict, id_persona_score_dict, id_persona_count_dict, id_nsubj_verb_count_dict, id_dobj_verb_count_dict, id_nsubjpass_verb_count_dict, id_agent_verb_count_dict, id_persona_scored_verb_dict
 
 
     def __get_persona_counts_per_document(self,
                                           nsubj_verb_count_dict,
-                                          dobj_verb_count_dict):
+                                          dobj_verb_count_dict,
+                                          nsubjpass_verb_count_dict,
+                                          agent_verb_count_dict):
 
         persona_count_dict = defaultdict(int)
 
-        for (_persona, _verb), _count in nsubj_verb_count_dict.items():
-            persona_count_dict[_persona] += _count
-        for (_persona, _verb), _count in dobj_verb_count_dict.items():
-            persona_count_dict[_persona] += _count
+        for _verb_count_dict in (nsubj_verb_count_dict, dobj_verb_count_dict, nsubjpass_verb_count_dict, agent_verb_count_dict):
+            for (_persona, _verb), _count in _verb_count_dict.items():
+                persona_count_dict[_persona] += _count
 
         return persona_count_dict
 
