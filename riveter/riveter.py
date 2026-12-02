@@ -512,8 +512,8 @@ class Riveter:
                         self.persona_count_dict[_text] += 1
                         self.entity_match_count_dict[_text][str(_span).lower()] += 1
 
-                        if _span.root.dep_ == 'ROOT':
-                            _verb = _span.root.lemma_.lower()
+                        if _span.root.dep_ == 'nsubj':
+                            _verb = _span.root.head.lemma_.lower()
                             nsubj_verb_count_dict[(_text, _verb)] += 1
 
                         elif _span.root.dep_ == 'dobj':
